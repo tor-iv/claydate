@@ -121,6 +121,7 @@ export default async function MeetupDetailPage({ params }: MeetupDetailPageProps
   // Fetch comments joined to users, ordered by created_at asc
   const commentRows = await db
     .select({
+      id: comments.id,
       body: comments.body,
       created_at: comments.created_at,
       name: users.name,
@@ -134,6 +135,7 @@ export default async function MeetupDetailPage({ params }: MeetupDetailPageProps
     .orderBy(asc(comments.created_at));
 
   const commentEntries: CommentEntry[] = commentRows.map((r) => ({
+    id: r.id,
     body: r.body,
     created_at: r.created_at,
     name: r.name,
@@ -215,6 +217,8 @@ export default async function MeetupDetailPage({ params }: MeetupDetailPageProps
                     fontSize: "0.95rem",
                     color: "var(--color-clay-ink-muted)",
                     lineHeight: 1.6,
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "anywhere",
                   }}
                 >
                   {meetup.note}

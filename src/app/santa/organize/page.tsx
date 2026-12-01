@@ -169,7 +169,7 @@ export default async function OrganizePage({ searchParams }: { searchParams: Pro
                 <li key={l.id}>
                   <span style={{ color: "var(--color-clay-ink-muted)" }}>{new Date(l.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
                   {" · "}{l.actor_id ? (nameOf.get(l.actor_id) ?? ctx.user.name) : "system"} · <strong>{l.action}</strong>
-                  {l.detail && <span style={{ color: "var(--color-clay-ink-muted)" }}> {l.detail}</span>}
+                  {l.detail && <span style={{ color: "var(--color-clay-ink-muted)" }}> {formatDetail(l.detail)}</span>}
                 </li>
               ))}
             </ul>
@@ -178,4 +178,20 @@ export default async function OrganizePage({ searchParams }: { searchParams: Pro
       </div>
     </SantaShell>
   );
+}
+
+/** Audit details are stored as JSON; show them as "key: value" instead of raw braces. */
+function formatDetail(raw: string): string {
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.entries(v as Record<string, unknown>)
+        .filter(([, x]) => x !== "" && x !== null && x !== undefined)
+        .map(([k, x]) => `${k}: ${Array.isArray(x) ? x.join(" & ") : String(x)}`)
+        .join(" · ");
+    }
+    return String(v);
+  } catch {
+    return raw;
+  }
 }

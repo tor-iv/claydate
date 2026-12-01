@@ -39,29 +39,30 @@ type Attempts = { count: number; lockedUntil: number };
 const attempts = new Map<string, Attempts>();
 
 /**
- * ✍️ TODO(Tor): lockout policy (learning spot 2).
+ * Lockout policy. Callers run `isLocked(id)` first, then
+ * `registerFailedAttempt(id)` for EVERY attempt before verifying (so a burst of
+ * parallel guesses is counted before any finishes), then `clearAttempts(id)` on
+ * success. The organizer's PIN reset also clears.
  *
- * Call order in loginAction: `isLocked(id)` first (bail if true), then
- * `registerFailedAttempt(id)` for EVERY attempt before the passcode is
- * verified (so a burst of parallel guesses is counted before any of them
- * finishes), then `clearAttempts(id)` only on success. The organizer's
- * reset also calls clearAttempts.
- *
- * Decide: does the counter reset when the lock expires, or keep climbing?
- * Does a lock extend if they keep trying while locked? Should it be per name
- * (a sibling guessing your code) or per IP (needs the request; not wired)?
- * The tests in passcode.test.ts pin the minimum: LOCKOUT.maxAttempts
- * failures lock for LOCKOUT.lockMs (they count from the Nth failure; you
- * may choose "from the last failure" instead, the tests allow both),
- * participants are independent, and clearAttempts unlocks. `attempts` is
- * the Map to use.
+ * Choices: the lock runs LOCKOUT.lockMs from the Nth failure and does not
+ * extend while locked; once it expires the counter starts over. Tracking is per
+ * participant (siblings guessing your PIN is the threat model here).
  */
 export function registerFailedAttempt(id: string, now: number = Date.now()): void {
-  void id; void now; void attempts;
+  const cur = attempts.get(id);
+  if (cur && cur.lockedUntil > now) return; // already locked — don't extend
+  const count = cur && cur.lockedUntil === 0 ? cur.count + 1 : 1;
+  attempts.set(id, {
+    count: count >= LOCKOUT.maxAttempts ? 0 : count,
+    lockedUntil: count >= LOCKOUT.maxAttempts ? now + LOCKOUT.lockMs : 0,
+  });
 }
 
 export function isLocked(id: string, now: number = Date.now()): boolean {
-  void id; void now;
+  const cur = attempts.get(id);
+  if (!cur || cur.lockedUntil === 0) return false;
+  if (cur.lockedUntil > now) return true;
+  attempts.delete(id); // lock expired — start fresh
   return false;
 }
 

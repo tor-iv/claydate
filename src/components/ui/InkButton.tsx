@@ -1,4 +1,7 @@
+"use client";
+
 import { type ButtonHTMLAttributes } from "react";
+import { useFormStatus } from "react-dom";
 
 interface InkButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "ghost" | "soft";
@@ -10,8 +13,13 @@ export default function InkButton({
   type = "button",
   className = "",
   children,
+  disabled,
   ...rest
 }: InkButtonProps) {
+  // Inside a <form action={serverAction}>, lock the submit button while the
+  // action runs so a double-click can't post twice (duplicate comments,
+  // meetups, wish items). Outside such a form `pending` is always false.
+  const { pending } = useFormStatus();
   const base = `
     inline-flex items-center justify-center gap-2
     px-5 py-2.5
@@ -56,6 +64,8 @@ export default function InkButton({
     <button
       type={type}
       {...rest}
+      disabled={disabled || (type === "submit" && pending)}
+      aria-busy={type === "submit" && pending ? true : undefined}
       className={`${base} ${variants[variant]} ${className}`}
     >
       {children}

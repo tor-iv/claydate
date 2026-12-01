@@ -12,6 +12,7 @@ export interface CommentUser {
 }
 
 export interface CommentEntry extends CommentUser {
+  id: string;
   body: string;
   created_at: number;
 }
@@ -43,8 +44,7 @@ export default function CommentThread({ meetupId, comments, canEdit = true }: Co
           </p>
         ) : (
           comments.map((c, i) => (
-            // created_at + name is stable & unique enough (names are globally unique)
-            <div key={`${c.created_at}-${c.name}`}>
+            <div key={c.id}>
               {/* Comment entry */}
               <div className="flex items-start gap-3 py-3">
                 <VaseAvatar
@@ -83,6 +83,7 @@ export default function CommentThread({ meetupId, comments, canEdit = true }: Co
                       fontSize: "0.95rem",
                       color: "var(--color-clay-ink)",
                       lineHeight: 1.55,
+                      whiteSpace: "pre-wrap",
                     }}
                   >
                     {c.body}

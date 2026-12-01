@@ -54,7 +54,7 @@ export default async function SantaHome({ searchParams }: { searchParams: Promis
           {!ctx.participant && drawn && <p>the draw already happened without you — ask the organizer.</p>}
           {ctx.participant && !drawn && (
             <div className="flex items-center gap-3 flex-wrap">
-              <span>you&apos;re in, with {participantCount - 1} others. the draw hasn&apos;t happened yet.</span>
+              <span>you&apos;re in, with {participantCount - 1} {participantCount - 1 === 1 ? "other" : "others"}. the draw hasn&apos;t happened yet.</span>
               <form action={leaveSantaAction}><button type="submit" className="font-hand hover:underline cursor-pointer text-sm">count me out</button></form>
             </div>
           )}

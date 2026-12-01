@@ -35,7 +35,13 @@ export async function saveUploadedImage(
   const buffer = buf instanceof Buffer ? buf : Buffer.from(new Uint8Array(buf));
 
   // Detect format from magic bytes via sharp — don't trust the file extension
-  const metadata = await sharp(buffer).metadata();
+  let metadata: sharp.Metadata;
+  try {
+    metadata = await sharp(buffer).metadata();
+  } catch {
+    // sharp can't even identify it (a text file, a PDF, a truncated image…)
+    throw new UnsupportedFormatError();
+  }
 
   if (!metadata.format || !ALLOWED_FORMATS.has(metadata.format)) {
     throw new UnsupportedFormatError(metadata.format);

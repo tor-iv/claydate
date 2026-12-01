@@ -93,28 +93,19 @@ export function match(input: MatchInput): MatchResult {
 }
 
 /**
- * ✍️ TODO(Tor): the randomized backtracking search.
+ * Randomized backtracking search.
  *
- * Fill `slots` positions in order. For slot `i`, `candidatesFor(i, chosen)`
- * lists every id that could legally go there given what's already chosen
- * (`chosen` holds slots 0..i-1). You must also skip any candidate already
- * used in an earlier slot (each person appears exactly once). When all
- * slots are filled, `acceptFinal(chosen)` gets the last word (the cycle
- * mode uses it to check the chain closes). Return the completed array, or
- * null if no arrangement exists.
+ * Fills `slots` positions in order. `candidatesFor(i, chosen)` lists every id
+ * that could legally go in slot `i` given slots 0..i-1; ids already used are
+ * skipped so each person appears exactly once. `acceptFinal` gets the last word
+ * on a full assignment (cycle mode checks the chain closes).
  *
- * Randomness: shuffle the candidates with `shuffle(candidates, rng)` before
- * trying them so every draw is different and the same seed replays.
- *
- * Budget: decrement `budget.steps` once per candidate you place into a
- * slot. When it reaches 0, every pending recursion level must return null
- * immediately (don't keep trying siblings), so a nasty exclusion graph
- * never hangs a Server Action. `match()` reads `budget.steps <= 0` to word
- * the error as "in time" rather than "no arrangement exists".
- *
- * Trade-off you are choosing: backtracking proves "impossible" vs "unlucky";
- * rejection sampling (shuffle N times) is shorter but can't tell them apart,
- * and the organizer's error message needs to know.
+ * Candidates are shuffled with the seeded rng so every draw differs but the
+ * same seed replays. Each placement costs one `budget.steps`; once it hits 0
+ * every level unwinds with null so a nasty exclusion graph can never hang a
+ * Server Action, and `match()` words that as "in time" rather than
+ * "impossible". Backtracking (vs. rejection sampling) is what lets us tell
+ * those two apart.
  */
 function search(
   slots: number,
@@ -123,6 +114,24 @@ function search(
   rng: () => number,
   budget: { steps: number },
 ): string[] | null {
-  void slots; void candidatesFor; void acceptFinal; void rng; void budget; void shuffle;
-  throw new Error("✍️ TODO(Tor): implement search() in src/lib/matching.ts");
+  const chosen: string[] = [];
+  const used = new Set<string>();
+
+  const fill = (i: number): boolean => {
+    if (i === slots) return acceptFinal(chosen);
+    for (const c of shuffle(candidatesFor(i, chosen), rng)) {
+      if (used.has(c)) continue;
+      if (budget.steps <= 0) return false;
+      budget.steps--;
+      chosen.push(c);
+      used.add(c);
+      if (fill(i + 1)) return true;
+      chosen.pop();
+      used.delete(c);
+      if (budget.steps <= 0) return false;
+    }
+    return false;
+  };
+
+  return fill(0) ? chosen : null;
 }

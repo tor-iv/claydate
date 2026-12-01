@@ -48,7 +48,7 @@ export async function createMeetupAction(formData: FormData): Promise<void> {
   }
 
   // Validate time
-  if (!/^\d{2}:\d{2}$/.test(rawTime)) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime)) {
     redirect("/meetups/new?error=" + encodeURIComponent("Please pick a valid time!"));
   }
 
