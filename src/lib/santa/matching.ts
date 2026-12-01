@@ -1,3 +1,6 @@
+// Reference implementation: the live code is the Rust port in server/src/santa.rs.
+// server/tests/gen-fixtures.mjs runs this file to produce the parity vectors
+// that `cargo test` checks, so keep the two in step.
 import { shuffle } from "./rng";
 
 export type MatchInput = {

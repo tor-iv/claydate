@@ -1,12 +1,8 @@
 import Link from "next/link";
-import { count, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { santaAssignments, santaParticipants, santaWishItems, users } from "@/db/schema";
-import { getSession, canEdit } from "@/lib/session";
-import { requireSantaUser } from "@/lib/santa/authz";
-import { getSantaExchange, sessionKeyFor } from "@/lib/santa/queries";
+import { notFound } from "next/navigation";
+import { canEdit } from "@/lib/session";
+import { santaGet, type SantaExchange } from "@/lib/santa/api";
 import { formatDeadline } from "@/lib/santa/rules";
-import { SANTA_ORGANIZERS } from "@/lib/constants";
 import { hideRevealAction, joinSantaAction, leaveSantaAction, setRevealPinAction, unlockRevealAction } from "@/actions/santa";
 import SantaShell from "@/components/santa/SantaShell";
 import Notice from "@/components/santa/Notice";
@@ -17,30 +13,23 @@ import HandInput from "@/components/ui/HandInput";
 export { santaMetadata as generateMetadata } from "@/lib/santa/metadata";
 
 export default async function SantaHome({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
-  const ctx = await requireSantaUser();
   const { error, notice } = await searchParams;
-  const ex = getSantaExchange();
-  const session = await getSession();
+  const data = await santaGet<{
+    exchange: SantaExchange;
+    participant_count: number;
+    my_items: number;
+    // receiver_* only arrive once the reveal PIN has been entered this session
+    my_assignment: { has: true; receiver_id?: string; receiver_name?: string } | null;
+    unlocked: boolean;
+    organizers_configured: boolean;
+  }>("/home");
+  if (!data) notFound();
+  const { ctx, exchange: ex, participant_count: participantCount, my_items: myItems, my_assignment: myAssignment, unlocked } = data;
   const drawn = ex.draw_status !== "none";
-
-  const participantCount = (await db.select({ c: count() }).from(santaParticipants))[0]?.c ?? 0;
-  const myItems = (await db.select({ c: count() }).from(santaWishItems).where(eq(santaWishItems.user_id, ctx.user.id)))[0]?.c ?? 0;
-
-  const myAssignment = ctx.participant
-    ? (
-        await db
-          .select({ receiver_id: santaAssignments.receiver_id, receiver_name: users.name })
-          .from(santaAssignments)
-          .innerJoin(users, eq(users.id, santaAssignments.receiver_id))
-          .where(eq(santaAssignments.giver_id, ctx.user.id))
-          .limit(1)
-      )[0]
-    : undefined;
-  const pinHash = ctx.participant?.reveal_pin_hash ?? null;
-  const unlocked = !!pinHash && session.santaKey === sessionKeyFor(pinHash);
+  const pinSet = !!ctx.participant?.has_pin;
 
   return (
-    <SantaShell isOrganizer={ctx.isOrganizer} hero year={ex.year}>
+    <SantaShell isOrganizer={ctx.is_organizer} hero year={ex.year}>
       <Notice error={error} notice={notice} />
       <div className="flex flex-col gap-5 animate-pop-in">
         <WobblyCard tone="warm">
@@ -59,7 +48,7 @@ export default async function SantaHome({ searchParams }: { searchParams: Promis
             </div>
           )}
           {ctx.participant && drawn && !myAssignment && <p>hmm, you weren&apos;t in the draw — ask the organizer.</p>}
-          {ctx.participant && drawn && myAssignment && !pinHash && (
+          {ctx.participant && drawn && myAssignment && !pinSet && (
             <form action={setRevealPinAction} className="flex flex-col gap-3 max-w-xs">
               <p>it&apos;s decided! pick a 4 to 6 digit pin first — everyone shares the ClayDate password, so this keeps your person yours.</p>
               <HandInput label="pin" name="pin" type="password" inputMode="numeric" pattern="[0-9]{4,6}" autoComplete="new-password" required />
@@ -67,7 +56,7 @@ export default async function SantaHome({ searchParams }: { searchParams: Promis
               <div><InkButton type="submit">reveal 🎁</InkButton></div>
             </form>
           )}
-          {ctx.participant && drawn && myAssignment && pinHash && !unlocked && (
+          {ctx.participant && drawn && myAssignment && pinSet && !unlocked && (
             <form action={unlockRevealAction} className="flex items-end gap-3 flex-wrap">
               <HandInput label="your pin" name="pin" type="password" inputMode="numeric" pattern="[0-9]{4,6}" autoComplete="current-password" required className="w-32" />
               <InkButton type="submit">reveal 🎁</InkButton>
@@ -101,7 +90,7 @@ export default async function SantaHome({ searchParams }: { searchParams: Promis
             )}
           </dl>
           {ex.house_rules && <p className="mt-3 whitespace-pre-line">{ex.house_rules}</p>}
-          {SANTA_ORGANIZERS.length === 0 && (
+          {!data.organizers_configured && (
             <p className="mt-3 text-sm" style={{ color: "var(--color-clay-ink-muted)" }}>no organizer configured yet (SANTA_ORGANIZERS).</p>
           )}
         </WobblyCard>

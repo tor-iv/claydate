@@ -16,7 +16,7 @@ export function canEdit(role: "friend" | "guest" | undefined): boolean {
   return role !== "guest";
 }
 
-function resolveSecret(): string {
+export function resolveSecret(): string {
   const secret = process.env.SESSION_SECRET;
   if (secret && secret.length >= 32) {
     return secret;

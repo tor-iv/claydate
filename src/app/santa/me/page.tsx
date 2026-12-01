@@ -1,8 +1,6 @@
-import { asc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { santaWishItems } from "@/db/schema";
+import { notFound } from "next/navigation";
 import { canEdit } from "@/lib/session";
-import { requireSantaUser } from "@/lib/santa/authz";
+import { santaGet, type WishItem } from "@/lib/santa/api";
 import { addWishItemAction, moveWishItemAction, removeWishItemAction } from "@/actions/santa";
 import SantaShell from "@/components/santa/SantaShell";
 import Notice from "@/components/santa/Notice";
@@ -13,12 +11,13 @@ import HandInput from "@/components/ui/HandInput";
 export { santaMetadata as generateMetadata } from "@/lib/santa/metadata";
 
 export default async function MyWishlistPage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
-  const ctx = await requireSantaUser();
   const { error, notice } = await searchParams;
-  const items = await db.select().from(santaWishItems).where(eq(santaWishItems.user_id, ctx.user.id)).orderBy(asc(santaWishItems.position));
+  const data = await santaGet<{ items: WishItem[] }>("/me");
+  if (!data) notFound();
+  const { ctx, items } = data;
 
   return (
-    <SantaShell isOrganizer={ctx.isOrganizer}>
+    <SantaShell isOrganizer={ctx.is_organizer}>
       <div className="animate-pop-in flex flex-col gap-5">
         <h1 className="text-4xl">your wish list</h1>
         <Notice error={error} notice={notice} />

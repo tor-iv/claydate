@@ -1,8 +1,5 @@
 import Link from "next/link";
-import { gte, asc, and, inArray, eq } from "drizzle-orm";
-import { count as sqlCount } from "drizzle-orm/sql/functions";
-import { db } from "@/db";
-import { meetups, rsvps } from "@/db/schema";
+import { apiGet } from "@/lib/api";
 import { todayISO } from "@/lib/dates";
 import ViewToggle from "@/components/shared/ViewToggle";
 import MeetupCard from "@/components/meetups/MeetupCard";
@@ -11,18 +8,12 @@ import DoodleIcon from "@/components/ui/DoodleIcon";
 export default async function UpcomingPage() {
   const today = todayISO();
 
-  // 1) All upcoming meetups, ordered by date then time
-  const upcomingMeetups = await db
-    .select({
-      id: meetups.id,
-      title: meetups.title,
-      location: meetups.location,
-      date: meetups.date,
-      time: meetups.time,
-    })
-    .from(meetups)
-    .where(gte(meetups.date, today))
-    .orderBy(asc(meetups.date), asc(meetups.time));
+  // All upcoming meetups (date, then time) with their yes/maybe counts
+  const upcomingMeetups =
+    (await apiGet<{ id: string; title: string; location: string; date: string; time: string; yes: number; maybe: number }[]>(
+      `/meetups/upcoming?from=${today}`,
+      "/calendar/upcoming"
+    )) ?? [];
 
   if (upcomingMeetups.length === 0) {
     return (
@@ -78,39 +69,11 @@ export default async function UpcomingPage() {
     );
   }
 
-  // 2) Aggregate RSVP counts for those meetups
-  const meetupIds = upcomingMeetups.map((m) => m.id);
-
-  // Two simple queries scoped to the visible meetups — merge in JS
-  const yesCounts = meetupIds.length
-    ? await db
-        .select({
-          meetupId: rsvps.meetup_id,
-          n: sqlCount(rsvps.id),
-        })
-        .from(rsvps)
-        .where(and(eq(rsvps.status, "yes"), inArray(rsvps.meetup_id, meetupIds)))
-        .groupBy(rsvps.meetup_id)
-    : [];
-
-  const maybeCounts = meetupIds.length
-    ? await db
-        .select({
-          meetupId: rsvps.meetup_id,
-          n: sqlCount(rsvps.id),
-        })
-        .from(rsvps)
-        .where(and(eq(rsvps.status, "maybe"), inArray(rsvps.meetup_id, meetupIds)))
-        .groupBy(rsvps.meetup_id)
-    : [];
-
   const yesMap: Record<string, number> = {};
-  for (const row of yesCounts) {
-    yesMap[row.meetupId] = row.n;
-  }
   const maybeMap: Record<string, number> = {};
-  for (const row of maybeCounts) {
-    maybeMap[row.meetupId] = row.n;
+  for (const m of upcomingMeetups) {
+    yesMap[m.id] = m.yes;
+    maybeMap[m.id] = m.maybe;
   }
 
   return (

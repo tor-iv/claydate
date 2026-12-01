@@ -1,3 +1,6 @@
+// Reference implementation: the live code is the Rust port in server/src/santa.rs,
+// which reads and writes the same "saltHex:hashHex" scrypt format and the same
+// lockout policy. Keep the two in step.
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 
 const PASSCODE_RE = /^\d{4,6}$/;

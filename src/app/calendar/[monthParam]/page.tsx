@@ -1,8 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { gte, lte, and } from "drizzle-orm";
-import { db } from "@/db";
-import { meetups } from "@/db/schema";
+import { apiGet } from "@/lib/api";
 import {
   isValidMonthParam,
   currentMonthParam,
@@ -36,10 +34,11 @@ export default async function MonthPage({ params }: MonthPageProps) {
   const lastDay = `${monthParam}-${String(lastDayNum).padStart(2, "0")}`;
 
   // Query meetups in this month
-  const rows = await db
-    .select({ id: meetups.id, title: meetups.title, date: meetups.date })
-    .from(meetups)
-    .where(and(gte(meetups.date, firstDay), lte(meetups.date, lastDay)));
+  const rows =
+    (await apiGet<{ id: string; title: string; date: string }[]>(
+      `/meetups?from=${firstDay}&to=${lastDay}`,
+      `/calendar/${monthParam}`
+    )) ?? [];
 
   const todayIso = todayISO();
   const isEmpty = rows.length === 0;

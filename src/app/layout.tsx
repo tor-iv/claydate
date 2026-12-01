@@ -1,11 +1,9 @@
 import type { Metadata } from "next";
 import { Caveat, Patrick_Hand } from "next/font/google";
-import { eq } from "drizzle-orm";
 import PaperTexture from "@/components/ui/PaperTexture";
 import PageHeader from "@/components/shared/PageHeader";
 import { getCurrentUser } from "@/lib/session";
-import { db } from "@/db";
-import { users } from "@/db/schema";
+import { apiGet, type ApiUser } from "@/lib/api";
 import "./globals.css";
 
 const caveat = Caveat({
@@ -44,14 +42,11 @@ export default async function RootLayout({
   try {
     const sessionUser = await getCurrentUser();
     if (sessionUser) {
-      const rows = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, sessionUser.userId))
-        .limit(1);
+      // /me never redirects (the layout also wraps /login); null = logged out
+      const me = await apiGet<{ user: ApiUser | null }>("/me");
+      const row = me?.user;
 
-      if (rows.length > 0) {
-        const row = rows[0];
+      if (row) {
         headerUser = {
           name: row.name,
           avatarShape: row.avatar_shape,
@@ -60,7 +55,7 @@ export default async function RootLayout({
           role: sessionUser.role,
         };
       }
-      // If rows.length === 0, userId is stale (deleted DB row) — treat as logged out
+      // If row is null, userId is stale (deleted DB row) — treat as logged out
     }
   } catch (e) {
     // Next probes routes for static rendering during build; reading cookies

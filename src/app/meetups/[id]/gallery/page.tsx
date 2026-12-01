@@ -1,7 +1,5 @@
 import { notFound } from "next/navigation";
-import { eq, desc } from "drizzle-orm";
-import { db } from "@/db";
-import { meetups, gallery_photos, users } from "@/db/schema";
+import { apiGet, userInfo, type ApiUser } from "@/lib/api";
 import { getCurrentUser, canEdit as canEditFn } from "@/lib/session";
 import WobblyCard from "@/components/ui/WobblyCard";
 import DoodleIcon from "@/components/ui/DoodleIcon";
@@ -17,49 +15,26 @@ interface GalleryPageProps {
 export default async function GalleryPage({ params }: GalleryPageProps) {
   const { id } = await params;
 
-  // Verify meetup exists
-  const meetupRows = await db
-    .select({ id: meetups.id, title: meetups.title })
-    .from(meetups)
-    .where(eq(meetups.id, id))
-    .limit(1);
+  // Meetup title + photos (newest first) with their uploaders
+  const data = await apiGet<{
+    meetup: { id: string; title: string };
+    photos: { id: string; filename: string; caption: string | null; created_at: number; user: ApiUser }[];
+  }>(`/meetups/${encodeURIComponent(id)}/photos`, `/meetups/${id}/gallery`);
 
-  if (meetupRows.length === 0) {
+  if (!data) {
     notFound();
   }
 
-  const meetup = meetupRows[0];
-
-  // Fetch photos joined to users, newest first
-  const photoRows = await db
-    .select({
-      id: gallery_photos.id,
-      filename: gallery_photos.filename,
-      caption: gallery_photos.caption,
-      created_at: gallery_photos.created_at,
-      user_id: gallery_photos.user_id,
-      name: users.name,
-      avatar_shape: users.avatar_shape,
-      avatar_glaze: users.avatar_glaze,
-      avatar_pattern: users.avatar_pattern,
-    })
-    .from(gallery_photos)
-    .innerJoin(users, eq(gallery_photos.user_id, users.id))
-    .where(eq(gallery_photos.meetup_id, id))
-    .orderBy(desc(gallery_photos.created_at));
-
-  const photos: GalleryPhotoEntry[] = photoRows.map((r) => ({
-    filename: r.filename,
-    caption: r.caption,
-    created_at: r.created_at,
-    name: r.name,
-    avatarShape: r.avatar_shape,
-    avatarGlaze: r.avatar_glaze,
-    avatarPattern: r.avatar_pattern,
+  const { meetup } = data;
+  const photos: GalleryPhotoEntry[] = data.photos.map((p) => ({
+    filename: p.filename,
+    caption: p.caption,
+    created_at: p.created_at,
+    ...userInfo(p.user),
   }));
 
-  const photoIds = photoRows.map((r) => r.id);
-  const photoUserIds = photoRows.map((r) => r.user_id);
+  const photoIds = data.photos.map((p) => p.id);
+  const photoUserIds = data.photos.map((p) => p.user.id);
 
   const currentUser = await getCurrentUser();
   const currentUserId = currentUser?.userId;

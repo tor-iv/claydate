@@ -1,12 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { eq, sql } from "drizzle-orm";
-import { nanoid } from "nanoid";
-import { db } from "@/db";
-import { users } from "@/db/schema";
 import { getSession } from "@/lib/session";
-import { FRIEND_PASSCODE, GUEST_PASSCODE } from "@/lib/constants";
+import { apiSend } from "@/lib/api";
 import {
   AVATAR_SHAPES,
   AVATAR_GLAZES,
@@ -62,100 +58,30 @@ function safeNext(raw: string): string {
 }
 
 export async function loginAction(formData: FormData): Promise<void> {
-  const rawName = (formData.get("name") ?? "").toString().trim();
-  const rawShape = (formData.get("avatarShape") ?? "").toString();
-  const rawGlaze = (formData.get("avatarGlaze") ?? "").toString();
-  const rawPattern = (formData.get("avatarPattern") ?? "").toString();
   const nextPath = safeNext((formData.get("next") ?? "").toString());
 
-  // Check passcode BEFORE touching the DB — wrong password must never log anyone in
-  const submittedCode = (formData.get("passcode") ?? "").toString().trim().toLowerCase();
-  let role: "friend" | "guest";
-  if (submittedCode === FRIEND_PASSCODE) {
-    role = "friend";
-  } else if (submittedCode === GUEST_PASSCODE) {
-    role = "guest";
-  } else {
-    redirect(
-      "/login?error=" +
-        encodeURIComponent("that's not the password — ask a friend")
-    );
+  // The API checks the passcode before it touches the DB, then validates the
+  // name and creates (or updates) the user. Avatars are sanitized here because
+  // lib/avatars.ts owns that grammar.
+  const res = await apiSend<{ user_id: string; user_name: string; role: "friend" | "guest" }>("POST", "/login", {
+    name: (formData.get("name") ?? "").toString(),
+    passcode: (formData.get("passcode") ?? "").toString(),
+    avatar_shape: validShape((formData.get("avatarShape") ?? "").toString()),
+    avatar_glaze: validGlaze((formData.get("avatarGlaze") ?? "").toString()),
+    avatar_pattern: validPattern((formData.get("avatarPattern") ?? "").toString()),
+  });
+  if (!res.ok) {
+    // Keep ?next so a typo'd password doesn't lose where they were headed
+    const params = new URLSearchParams({ error: res.error });
+    if (formData.get("next")) params.set("next", nextPath);
+    redirect(`/login?${params}`);
   }
 
-  // Validate name — redirect back with error message as searchParam
-  if (!rawName) {
-    redirect(
-      "/login?error=" +
-        encodeURIComponent("Name can't be empty — what do your friends call you?")
-    );
-  }
-  if (rawName.length > 50) {
-    redirect(
-      "/login?error=" +
-        encodeURIComponent("That name is a bit long! Keep it under 50 characters.")
-    );
-  }
-
-  // Sanitize avatar fields (fall back to defaults for invalid values)
-  const avatarShape = validShape(rawShape);
-  const avatarGlaze = validGlaze(rawGlaze);
-  const avatarPattern = validPattern(rawPattern);
-
-  // Case-insensitive lookup
-  const existing = await db
-    .select()
-    .from(users)
-    .where(sql`lower(${users.name}) = ${rawName.toLowerCase()}`)
-    .limit(1);
-
-  let userId: string;
-  let userName: string;
-
-  if (existing.length > 0) {
-    // Update avatar for returning user
-    const user = existing[0];
-    await db
-      .update(users)
-      .set({
-        avatar_shape: avatarShape,
-        avatar_glaze: avatarGlaze,
-        avatar_pattern: avatarPattern,
-      })
-      .where(eq(users.id, user.id));
-    userId = user.id;
-    userName = user.name; // preserve original casing
-  } else {
-    // Create new user
-    userId = nanoid();
-    userName = rawName;
-    try {
-      await db.insert(users).values({
-        id: userId,
-        name: userName,
-        avatar_shape: avatarShape,
-        avatar_glaze: avatarGlaze,
-        avatar_pattern: avatarPattern,
-        created_at: Date.now(),
-      });
-    } catch {
-      // Unique index on lower(name) fired: someone created this name between
-      // our select and insert. Log into the row that won the race.
-      const winner = await db
-        .select()
-        .from(users)
-        .where(sql`lower(${users.name}) = ${rawName.toLowerCase()}`)
-        .limit(1);
-      if (winner.length === 0) throw new Error("login failed — please retry");
-      userId = winner[0].id;
-      userName = winner[0].name;
-    }
-  }
-
-  // Set session
   const session = await getSession();
-  session.userId = userId;
-  session.userName = userName;
-  session.role = role;
+  session.userId = res.data.user_id;
+  session.userName = res.data.user_name;
+  session.role = res.data.role;
+  session.santaKey = undefined;
   await session.save();
 
   redirect(nextPath);

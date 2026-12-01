@@ -27,3 +27,6 @@ yarn-error.log*
 
 # macOS cruft
 .DS_Store
+
+# Rust build output
+server/target

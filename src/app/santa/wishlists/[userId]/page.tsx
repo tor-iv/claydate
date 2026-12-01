@@ -1,24 +1,20 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { asc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { santaWishItems, users } from "@/db/schema";
-import { requireSantaUser } from "@/lib/santa/authz";
+import { santaGet, type WishItem } from "@/lib/santa/api";
 import SantaShell from "@/components/santa/SantaShell";
 import WobblyCard from "@/components/ui/WobblyCard";
 
 export { santaMetadata as generateMetadata } from "@/lib/santa/metadata";
 
 export default async function WishlistPage({ params }: { params: Promise<{ userId: string }> }) {
-  const ctx = await requireSantaUser();
   const { userId } = await params;
-  if (userId === ctx.user.id) redirect("/santa/me");
-  const person = (await db.select().from(users).where(eq(users.id, userId)).limit(1))[0];
-  if (!person) notFound();
-  const items = await db.select().from(santaWishItems).where(eq(santaWishItems.user_id, person.id)).orderBy(asc(santaWishItems.position));
+  const data = await santaGet<{ person: { id: string; name: string }; items: WishItem[] }>(`/wishlists/${encodeURIComponent(userId)}`);
+  if (!data) notFound();
+  const { ctx, person, items } = data;
+  if (person.id === ctx.user.id) redirect("/santa/me");
 
   return (
-    <SantaShell isOrganizer={ctx.isOrganizer}>
+    <SantaShell isOrganizer={ctx.is_organizer}>
       <Link href="/santa/wishlists" className="font-hand text-lg hover:underline">← all lists</Link>
       <h1 className="text-4xl mt-2 mb-4">{person.name}&apos;s wish list</h1>
       <WobblyCard>

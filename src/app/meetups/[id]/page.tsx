@@ -1,8 +1,6 @@
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
-import { eq, asc } from "drizzle-orm";
-import { db } from "@/db";
-import { meetups, rsvps, comments, users } from "@/db/schema";
+import { apiGet, userInfo, type ApiUser } from "@/lib/api";
 import { getCurrentUser, canEdit as canEditFn } from "@/lib/session";
 import WobblyCard from "@/components/ui/WobblyCard";
 import DoodleIcon from "@/components/ui/DoodleIcon";
@@ -29,41 +27,20 @@ export default async function MeetupDetailPage({ params }: MeetupDetailPageProps
   const token = feedToken();
   const feedUrl = `webcal://${host}/api/feed/${token}`;
 
-  // Fetch meetup
-  const meetupRows = await db
-    .select()
-    .from(meetups)
-    .where(eq(meetups.id, id))
-    .limit(1);
+  // Meetup + creator + RSVPs + comments in one API round trip
+  const data = await apiGet<{
+    meetup: { id: string; title: string; location: string; date: string; time: string; note: string | null; created_by: string; created_at: number };
+    creator: ApiUser | null;
+    rsvps: { status: "yes" | "no" | "maybe"; user: ApiUser }[];
+    comments: { id: string; body: string; created_at: number; user: ApiUser }[];
+  }>(`/meetups/${encodeURIComponent(id)}`, `/meetups/${id}`);
 
-  if (meetupRows.length === 0) {
+  if (!data) {
     notFound();
   }
 
-  const meetup = meetupRows[0];
-
-  // Fetch creator user row
-  const creatorRows = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, meetup.created_by))
-    .limit(1);
-
-  const creator = creatorRows[0] ?? null;
-
-  // Fetch rsvps joined to users
-  const rsvpRows = await db
-    .select({
-      status: rsvps.status,
-      user_id: rsvps.user_id,
-      name: users.name,
-      avatar_shape: users.avatar_shape,
-      avatar_glaze: users.avatar_glaze,
-      avatar_pattern: users.avatar_pattern,
-    })
-    .from(rsvps)
-    .innerJoin(users, eq(rsvps.user_id, users.id))
-    .where(eq(rsvps.meetup_id, id));
+  const { meetup } = data;
+  const { creator } = data;
 
   // Group rsvps by status
   const grouped: { yes: UserInfo[]; no: UserInfo[]; maybe: UserInfo[] } = {
@@ -71,77 +48,32 @@ export default async function MeetupDetailPage({ params }: MeetupDetailPageProps
     no: [],
     maybe: [],
   };
-  for (const row of rsvpRows) {
-    const info: UserInfo = {
-      name: row.name,
-      avatarShape: row.avatar_shape,
-      avatarGlaze: row.avatar_glaze,
-      avatarPattern: row.avatar_pattern,
-    };
-    grouped[row.status].push(info);
+  for (const r of data.rsvps) {
+    grouped[r.status].push(userInfo(r.user));
   }
 
-  // Fetch current user and their RSVP status
+  // Current user, their RSVP status, and their avatar for optimistic updates
   const currentUser = await getCurrentUser();
   const userCanEdit = canEditFn(currentUser?.role);
   let myStatus: "yes" | "no" | "maybe" | null = null;
   let myInfo: UserInfo | null = null;
 
   if (currentUser) {
-    const myRsvp = rsvpRows.find((r) => r.user_id === currentUser.userId);
+    const myRsvp = data.rsvps.find((r) => r.user.id === currentUser.userId);
     myStatus = myRsvp?.status ?? null;
-
     if (myRsvp) {
-      // Already have avatar info from the rsvp join — skip the extra query
-      myInfo = {
-        name: myRsvp.name,
-        avatarShape: myRsvp.avatar_shape,
-        avatarGlaze: myRsvp.avatar_glaze,
-        avatarPattern: myRsvp.avatar_pattern,
-      };
+      myInfo = userInfo(myRsvp.user);
     } else {
-      const myUserRows = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, currentUser.userId))
-        .limit(1);
-
-      if (myUserRows.length > 0) {
-        const u = myUserRows[0];
-        myInfo = {
-          name: u.name,
-          avatarShape: u.avatar_shape,
-          avatarGlaze: u.avatar_glaze,
-          avatarPattern: u.avatar_pattern,
-        };
-      }
+      const me = await apiGet<{ user: ApiUser | null }>("/me");
+      if (me?.user) myInfo = userInfo(me.user);
     }
   }
 
-  // Fetch comments joined to users, ordered by created_at asc
-  const commentRows = await db
-    .select({
-      id: comments.id,
-      body: comments.body,
-      created_at: comments.created_at,
-      name: users.name,
-      avatar_shape: users.avatar_shape,
-      avatar_glaze: users.avatar_glaze,
-      avatar_pattern: users.avatar_pattern,
-    })
-    .from(comments)
-    .innerJoin(users, eq(comments.user_id, users.id))
-    .where(eq(comments.meetup_id, id))
-    .orderBy(asc(comments.created_at));
-
-  const commentEntries: CommentEntry[] = commentRows.map((r) => ({
-    id: r.id,
-    body: r.body,
-    created_at: r.created_at,
-    name: r.name,
-    avatarShape: r.avatar_shape,
-    avatarGlaze: r.avatar_glaze,
-    avatarPattern: r.avatar_pattern,
+  const commentEntries: CommentEntry[] = data.comments.map((c) => ({
+    id: c.id,
+    body: c.body,
+    created_at: c.created_at,
+    ...userInfo(c.user),
   }));
 
   return (

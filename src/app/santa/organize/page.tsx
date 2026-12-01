@@ -1,9 +1,5 @@
-import { asc, count, eq, isNotNull, notInArray } from "drizzle-orm";
-import { alias as tableAlias } from "drizzle-orm/sqlite-core";
-import { db } from "@/db";
-import { santaAssignments, santaAuditLog, santaExclusions, santaParticipants, users } from "@/db/schema";
-import { requireSantaOrganizer } from "@/lib/santa/authz";
-import { getSantaExchange } from "@/lib/santa/queries";
+import { redirect } from "next/navigation";
+import { santaGet, type SantaExchange } from "@/lib/santa/api";
 import { SANTA_UNSEAL_CONFIRMATION } from "@/lib/constants";
 import {
   addExclusionAction, addParticipantAction, checkDrawAction, redrawAction, removeExclusionAction,
@@ -18,41 +14,23 @@ import HandInput from "@/components/ui/HandInput";
 export { santaMetadata as generateMetadata } from "@/lib/santa/metadata";
 
 export default async function OrganizePage({ searchParams }: { searchParams: Promise<{ error?: string; notice?: string }> }) {
-  const ctx = await requireSantaOrganizer();
   const { error, notice } = await searchParams;
-  const ex = getSantaExchange();
-
-  const roster = await db
-    .select({ id: users.id, name: users.name, pin: santaParticipants.reveal_pin_hash, joined_at: santaParticipants.joined_at })
-    .from(santaParticipants)
-    .innerJoin(users, eq(users.id, santaParticipants.user_id))
-    .orderBy(asc(users.name));
-  const rosterIds = roster.map((r) => r.id);
-  const others = await db
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(rosterIds.length ? notInArray(users.id, rosterIds) : undefined)
-    .orderBy(asc(users.name));
+  const data = await santaGet<{
+    exchange: SantaExchange;
+    roster: { id: string; name: string; has_pin: boolean; joined_at: number }[];
+    others: { id: string; name: string }[];
+    exclusions: { a_id: string; b_id: string; note: string | null }[];
+    total_assignments: number;
+    revealed: number;
+    log: { id: string; action: string; detail: string | null; created_at: number; actor_name: string | null }[];
+    // Only filled once unsealed: the organizer never sees pairs while sealed
+    pairs: { giver: string; receiver: string; revealed: number | null }[];
+  }>("/organize");
+  if (!data) redirect("/santa"); // not an organizer
+  const { exchange: ex, roster, others, exclusions: exclusionRows, total_assignments: totalAssignments, revealed, log, pairs } = data;
   const nameOf = new Map(roster.map((p) => [p.id, p.name]));
-  const exclusionRows = await db.select().from(santaExclusions);
-  const totalAssignments = (await db.select({ c: count() }).from(santaAssignments))[0]?.c ?? 0;
-  const revealed = (await db.select({ c: count() }).from(santaAssignments).where(isNotNull(santaAssignments.revealed_at)))[0]?.c ?? 0;
-  const log = await db.select().from(santaAuditLog).orderBy(asc(santaAuditLog.created_at)).limit(200);
   const status = ex.draw_status;
   const editable = status !== "drawn";
-
-  // Only the unsealed state ever joins receivers to names for the organizer.
-  const giver = tableAlias(users, "giver");
-  const receiver = tableAlias(users, "receiver");
-  const pairs =
-    status === "unsealed"
-      ? await db
-          .select({ giver: giver.name, receiver: receiver.name, revealed: santaAssignments.revealed_at })
-          .from(santaAssignments)
-          .innerJoin(giver, eq(giver.id, santaAssignments.giver_id))
-          .innerJoin(receiver, eq(receiver.id, santaAssignments.receiver_id))
-          .orderBy(asc(giver.name))
-      : [];
 
   return (
     <SantaShell isOrganizer>
@@ -113,8 +91,8 @@ export default async function OrganizePage({ searchParams }: { searchParams: Pro
             {roster.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-3">
                 <span className="font-hand text-xl">{p.name}</span>
-                <span className="text-sm" style={{ color: "var(--color-clay-ink-muted)" }}>{p.pin ? "pin set" : "no pin yet"}</span>
-                {p.pin && (
+                <span className="text-sm" style={{ color: "var(--color-clay-ink-muted)" }}>{p.has_pin ? "pin set" : "no pin yet"}</span>
+                {p.has_pin && (
                   <form action={resetPinAction}><input type="hidden" name="userId" value={p.id} /><button type="submit" className="font-hand cursor-pointer hover:underline">reset pin</button></form>
                 )}
                 {editable && (
@@ -167,8 +145,8 @@ export default async function OrganizePage({ searchParams }: { searchParams: Pro
             <ul className="text-sm flex flex-col gap-1">
               {[...log].reverse().slice(0, 30).map((l) => (
                 <li key={l.id}>
-                  <span style={{ color: "var(--color-clay-ink-muted)" }}>{new Date(l.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
-                  {" · "}{l.actor_id ? (nameOf.get(l.actor_id) ?? ctx.user.name) : "system"} · <strong>{l.action}</strong>
+                  <span style={{ color: "var(--color-clay-ink-muted)" }}>{new Date(l.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })}</span>
+                  {" · "}{l.actor_name ?? "system"} · <strong>{l.action}</strong>
                   {l.detail && <span style={{ color: "var(--color-clay-ink-muted)" }}> {formatDetail(l.detail)}</span>}
                 </li>
               ))}

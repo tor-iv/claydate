@@ -1,7 +1,5 @@
 import { redirect } from "next/navigation";
-import { gte, lte, and } from "drizzle-orm";
-import { db } from "@/db";
-import { meetups } from "@/db/schema";
+import { apiGet } from "@/lib/api";
 import {
   isValidWeekParam,
   currentWeekParam,
@@ -33,15 +31,11 @@ export default async function WeekPage({ params }: WeekPageProps) {
   const lastDay = days[6];
 
   // Query meetups falling within this week
-  const rows = await db
-    .select({
-      id: meetups.id,
-      title: meetups.title,
-      date: meetups.date,
-      time: meetups.time,
-    })
-    .from(meetups)
-    .where(and(gte(meetups.date, firstDay), lte(meetups.date, lastDay)));
+  const rows =
+    (await apiGet<{ id: string; title: string; date: string; time: string }[]>(
+      `/meetups?from=${firstDay}&to=${lastDay}`,
+      `/calendar/week/${weekParam}`
+    )) ?? [];
 
   const prev = prevWeekParam(weekParam);
   const next = nextWeekParam(weekParam);

@@ -1,25 +1,18 @@
 import Link from "next/link";
-import { asc, count, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { santaParticipants, santaWishItems, users } from "@/db/schema";
-import { requireSantaUser } from "@/lib/santa/authz";
+import { notFound } from "next/navigation";
+import { santaGet } from "@/lib/santa/api";
 import SantaShell from "@/components/santa/SantaShell";
 import WobblyCard from "@/components/ui/WobblyCard";
 
 export { santaMetadata as generateMetadata } from "@/lib/santa/metadata";
 
 export default async function WishlistsPage() {
-  const ctx = await requireSantaUser();
-  const rows = await db
-    .select({ id: users.id, name: users.name, items: count(santaWishItems.id) })
-    .from(santaParticipants)
-    .innerJoin(users, eq(users.id, santaParticipants.user_id))
-    .leftJoin(santaWishItems, eq(santaWishItems.user_id, users.id))
-    .groupBy(users.id)
-    .orderBy(asc(users.name));
+  const data = await santaGet<{ rows: { id: string; name: string; items: number }[] }>("/wishlists");
+  if (!data) notFound();
+  const { ctx, rows } = data;
 
   return (
-    <SantaShell isOrganizer={ctx.isOrganizer}>
+    <SantaShell isOrganizer={ctx.is_organizer}>
       <h1 className="text-4xl mb-4">everyone&apos;s wish lists</h1>
       {rows.length === 0 && <p style={{ color: "var(--color-clay-ink-muted)" }}>nobody has joined yet.</p>}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
