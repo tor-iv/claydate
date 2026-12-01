@@ -33,6 +33,9 @@ jobs:
             cd /opt/claydate && git pull origin main
             # claydate is a colocated service in the fieldhouse compose stack
             cd /opt/fieldhouse
-            docker compose build claydate
-            docker compose up -d --force-recreate claydate
+            # Two images now: the Rust API (owns the DB) and the Next UI.
+            # If fieldhouse has no claydate-api service yet, the build fails and
+            # script_stop keeps the old containers running (see server/DEPLOY.md).
+            docker compose build claydate-api claydate
+            docker compose up -d --force-recreate claydate-api claydate
             docker image prune -f
