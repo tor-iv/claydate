@@ -42,7 +42,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV SESSION_SECRET=build-time-placeholder-not-used-in-prod
 
 # next.config.ts bakes the API address into its rewrites at build time
-ARG CLAYDATE_API_URL=http://api:3001
+ARG CLAYDATE_API_URL=http://claydate-api:3001
 ENV CLAYDATE_API_URL=$CLAYDATE_API_URL
 
 RUN pnpm build
@@ -56,7 +56,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
-ARG CLAYDATE_API_URL=http://api:3001
+ARG CLAYDATE_API_URL=http://claydate-api:3001
 ENV CLAYDATE_API_URL=$CLAYDATE_API_URL
 
 # Create a non-root user for security

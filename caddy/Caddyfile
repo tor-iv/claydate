@@ -8,7 +8,7 @@ claydate.nyc {
 	# page rendering touches Node. (/internal/* is never routed publicly.)
 	@api path /api/upload /api/feed/* /api/meetup-ics/* /uploads/*
 	handle @api {
-		reverse_proxy api:3001
+		reverse_proxy claydate-api:3001
 	}
 	handle {
 		reverse_proxy app:3000

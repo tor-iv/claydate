@@ -10,9 +10,13 @@ COPY server/Cargo.toml server/Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && cargo build --release --locked && rm -rf src
 COPY server/ ./
 RUN touch src/main.rs && cargo build --release --locked
+# scratch has no mkdir/chown: pre-create the volume mount owned by 1001 so a
+# fresh volume is writable
+RUN mkdir -p /out/app/data/uploads
 
 FROM scratch
 COPY --from=build /src/target/release/claydate-api /claydate-api
+COPY --from=build --chown=1001:1001 /out/app /app
 # Same uid/gid the Node image used, so the existing claydata volume stays writable
 USER 1001:1001
 ENV API_ADDR=0.0.0.0:3001 \

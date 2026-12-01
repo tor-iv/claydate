@@ -1,6 +1,6 @@
 services:
   # Rust + SQLite backend: owns the database, uploads and calendar feeds
-  api:
+  claydate-api:
     build:
       context: .
       dockerfile: server/Dockerfile
@@ -23,11 +23,11 @@ services:
       - "3000"
     environment:
       SESSION_SECRET: ${SESSION_SECRET}
-      CLAYDATE_API_URL: http://api:3001
+      CLAYDATE_API_URL: http://claydate-api:3001
       # TLS terminates at Caddy — session cookies are issued secure-only
       HTTPS: "true"
     depends_on:
-      - api
+      - claydate-api
 
   caddy:
     image: caddy:2-alpine
@@ -41,7 +41,7 @@ services:
       - caddy_config:/config
     depends_on:
       - app
-      - api
+      - claydate-api
 
 volumes:
   claydata:
