@@ -1,36 +1,33 @@
-//! ClayDate API: the Rust + SQLite backend.
+//! ClayDate: the whole app in one Rust binary over SQLite.
 //!
-//! Two surfaces:
-//! - Public routes the browser (or a calendar app) hits directly, keeping the
-//!   exact contract the Next.js routes had: `/api/upload`, `/api/feed/{token}`,
-//!   `/api/meetup-ics/{id}`, `/uploads/{filename}`.
-//! - `/internal/*` JSON endpoints that the Next.js server calls for every read
-//!   and write. They require the `x-claydate-internal` key (derived from
-//!   SESSION_SECRET) and the user's forwarded session cookie.
+//! - `web/` renders every page and handles the form posts.
+//! - `meetups`, `santa_api` hold the data logic (validation, queries); the
+//!   pages call them directly.
+//! - `public` serves what browsers and calendar apps fetch on their own:
+//!   `/api/upload`, `/api/feed/{token}`, `/api/meetup-ics/{id}`, `/uploads/*`.
 
 mod db;
 mod ics;
 mod iron;
+mod jsfmt;
 mod meetups;
 mod photos;
 mod public;
 mod santa;
 mod santa_api;
 mod util;
+mod web;
 
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::{self, Next};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use hmac::{Hmac, Mac};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
-use sha2::Sha256;
 use std::path::PathBuf;
 use std::sync::Arc;
-use subtle::ConstantTimeEq;
 
 pub const COOKIE_NAME: &str = "claydate-session";
 pub const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
@@ -40,7 +37,6 @@ pub const UPLOAD_BODY_LIMIT: usize = 25 * 1024 * 1024;
 
 pub struct Config {
     pub session_secret: String,
-    pub internal_key: String,
     pub upload_dir: PathBuf,
     pub friend_passcode: String,
     pub guest_passcode: String,
@@ -51,6 +47,10 @@ pub struct AppState {
     pub db: db::Db,
     pub cfg: Config,
     pub lockout: santa::Lockout,
+    /// Photo decoding holds a full-size bitmap: process one upload at a time
+    pub photo_slot: tokio::sync::Semaphore,
+    /// Each scrypt hash uses 16 MB: cap how many run at once
+    pub hash_slots: tokio::sync::Semaphore,
 }
 
 pub type Shared = Arc<AppState>;
@@ -81,7 +81,7 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "Forbidden".into()),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "Not found".into()),
             ApiError::Internal(m) => {
-                eprintln!("[claydate-api] internal error: {m}");
+                eprintln!("[claydate] internal error: {m}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal error".into())
             }
         };
@@ -170,26 +170,6 @@ pub async fn require_session(state: &Shared, headers: &HeaderMap) -> ApiResult<S
     session(state, headers).await?.ok_or(ApiError::Unauthorized)
 }
 
-// ── Internal key ────────────────────────────────────────────────────────────
-
-pub fn derive_internal_key(secret: &str) -> String {
-    let mut h = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("any key length");
-    h.update(b"claydate-internal-api");
-    hex::encode(h.finalize().into_bytes())
-}
-
-async fn require_internal_key(State(state): State<Shared>, req: Request, next: Next) -> Response {
-    let ok = req
-        .headers()
-        .get("x-claydate-internal")
-        .map(|v| bool::from(v.as_bytes().ct_eq(state.cfg.internal_key.as_bytes())))
-        .unwrap_or(false);
-    if !ok {
-        return ApiError::NotFound.into_response();
-    }
-    next.run(req).await
-}
-
 // ── Boot ────────────────────────────────────────────────────────────────────
 
 fn env(name: &str) -> Option<String> {
@@ -202,13 +182,12 @@ fn load_config() -> Config {
         Some(s) if s.len() >= 32 => s,
         _ if production => panic!("SESSION_SECRET must be set to a 32+ character value in production"),
         _ => {
-            eprintln!("claydate-api: SESSION_SECRET not set — using insecure dev secret");
+            eprintln!("claydate: SESSION_SECRET not set — using insecure dev secret");
             "dev-only-secret-never-used-in-production".into()
         }
     };
     let passcode = |name: &str, default: &str| env(name).unwrap_or_else(|| default.into()).trim().to_lowercase();
     Config {
-        internal_key: derive_internal_key(&session_secret),
         session_secret,
         upload_dir: PathBuf::from(env("DATA_DIR").unwrap_or_else(|| "./data/uploads".into())),
         friend_passcode: passcode("FRIEND_PASSCODE", "sloslo"),
@@ -223,26 +202,40 @@ fn load_config() -> Config {
 }
 
 pub fn router(state: Shared) -> Router {
-    let internal = Router::new()
-        .route("/me", get(meetups::me))
-        .route("/login", post(meetups::login))
-        .route("/meetups", get(meetups::list_range).post(meetups::create))
-        .route("/meetups/upcoming", get(meetups::upcoming))
-        .route("/meetups/{id}", get(meetups::detail))
-        .route("/meetups/{id}/rsvp", put(meetups::rsvp))
-        .route("/meetups/{id}/comments", post(meetups::comment))
-        .route("/meetups/{id}/photos", get(meetups::photos))
-        .route("/photos/{id}", delete(meetups::delete_photo))
-        .merge(santa_api::routes())
-        .layer(middleware::from_fn_with_state(state.clone(), require_internal_key));
-
+    use web::{assets, pages as p, santa_pages as sp};
     Router::new()
+        .route("/", get(p::root))
+        .route("/login", get(p::login_page).post(p::login_post))
+        .route("/logout", post(p::logout))
+        .route("/calendar", get(p::calendar_root))
+        .route("/calendar/upcoming", get(p::upcoming))
+        .route("/calendar/week", get(p::week_root))
+        .route("/calendar/week/{week}", get(p::week))
+        .route("/calendar/{month}", get(p::month))
+        .route("/meetups/new", get(p::new_meetup).post(p::new_meetup_post))
+        .route("/meetups/{id}", get(p::meetup))
+        .route("/meetups/{id}/rsvp", post(p::rsvp_post))
+        .route("/meetups/{id}/comments", post(p::comment_post))
+        .route("/meetups/{id}/gallery", get(p::gallery))
+        .route("/photos/{id}/delete", post(p::delete_photo_post))
+        .route("/santa", get(sp::home))
+        .route("/santa/me", get(sp::my_list))
+        .route("/santa/wishlists", get(sp::wishlists))
+        .route("/santa/wishlists/{user_id}", get(sp::wishlist))
+        .route("/santa/organize", get(sp::organize))
+        .route("/santa/action/{name}", post(sp::action_post))
+        .route("/santa/hide", post(sp::hide_post))
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/upload", post(public::upload).layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)))
         .route("/api/feed/{token}", get(public::feed))
         .route("/api/meetup-ics/{id}", get(public::meetup_ics))
         .route("/uploads/{filename}", get(public::serve_upload))
-        .nest("/internal", internal)
+        .route("/assets/{*file}", get(assets::get))
+        .route("/icon.svg", get(assets::icon))
+        .route("/favicon.ico", get(assets::icon))
+        .fallback(web::fallback)
+        .layer(middleware::from_fn_with_state(state.clone(), web::gate))
+        .layer(tower_http::compression::CompressionLayer::new().gzip(true).quality(tower_http::CompressionLevel::Fastest))
         .with_state(state)
 }
 
@@ -264,9 +257,15 @@ fn main() {
     let threads: usize = env("API_THREADS").and_then(|v| v.parse().ok()).unwrap_or(2);
     let readers: usize = env("DB_READERS").and_then(|v| v.parse().ok()).unwrap_or(4);
     let db = db::Db::open(&db_path, readers).expect("open database");
-    let state = Arc::new(AppState { db, cfg, lockout: santa::Lockout::default() });
+    let state = Arc::new(AppState {
+        db,
+        cfg,
+        lockout: santa::Lockout::default(),
+        photo_slot: tokio::sync::Semaphore::new(1),
+        hash_slots: tokio::sync::Semaphore::new(2),
+    });
 
-    let addr = env("API_ADDR").unwrap_or_else(|| "127.0.0.1:3001".into());
+    let addr = env("ADDR").or_else(|| env("PORT").map(|p| format!("0.0.0.0:{p}"))).unwrap_or_else(|| "127.0.0.1:3000".into());
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads)
         .max_blocking_threads(16)
@@ -274,8 +273,8 @@ fn main() {
         .build()
         .expect("tokio runtime")
         .block_on(async move {
-            let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind API_ADDR");
-            println!("claydate-api listening on http://{addr} (db {})", db_path.display());
+            let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind ADDR");
+            println!("claydate listening on http://{addr} (db {})", db_path.display());
             axum::serve(listener, router(state))
                 .with_graceful_shutdown(async {
                     let ctrl_c = tokio::signal::ctrl_c();

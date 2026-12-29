@@ -3,21 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
+    "dev": "cargo run --manifest-path server/Cargo.toml",
+    "build:assets": "node scripts/build-assets.mjs",
     "seed": "cargo run --manifest-path server/Cargo.toml --release -- seed",
     "test": "vitest run && cargo test --manifest-path server/Cargo.toml",
     "test:watch": "vitest",
-    "api": "cargo run --manifest-path server/Cargo.toml --release",
-    "test:web": "vitest run"
-  },
-  "dependencies": {
-    "iron-session": "^8.0.4",
-    "next": "16.2.9",
-    "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "fixtures": "NODE_ENV=production node server/tests/gen-fixtures.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -25,12 +17,14 @@
     ]
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
+    "@tailwindcss/cli": "^4.3.5",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.2.9",
+    "esbuild": "0.28.1",
+    "iron-session": "^8.0.4",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^3"

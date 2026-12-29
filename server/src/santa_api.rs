@@ -6,8 +6,7 @@ use crate::util::{is_valid_date, js_len, nanoid, now_ms};
 use crate::{bad, require_session, ApiError, ApiResult, Session, Shared};
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::Json;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -19,16 +18,6 @@ const LIMIT_WISH_PRICE: usize = 40;
 const LIMIT_HOUSE_RULES: usize = 2000;
 const LIMIT_BUDGET: usize = 40;
 const LIMIT_NOTE: usize = 80;
-
-pub fn routes() -> Router<Shared> {
-    Router::new()
-        .route("/santa/home", get(home))
-        .route("/santa/me", get(my_list))
-        .route("/santa/wishlists", get(wishlists))
-        .route("/santa/wishlists/{user_id}", get(wishlist))
-        .route("/santa/organize", get(organize))
-        .route("/santa/action/{name}", post(action))
-}
 
 // ── Context ─────────────────────────────────────────────────────────────────
 
@@ -115,7 +104,7 @@ fn wish_items(c: &Connection, user_id: &str) -> rusqlite::Result<Vec<Value>> {
 
 // ── Pages ───────────────────────────────────────────────────────────────────
 
-async fn home(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+pub async fn home(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let cx = ctx(&st, &headers).await?;
     let uid = cx.s.user.id.clone();
     let pin_hash = cx.participant.as_ref().and_then(|p| p.0.clone());
@@ -152,14 +141,14 @@ async fn home(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Va
     })))
 }
 
-async fn my_list(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+pub async fn my_list(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let cx = ctx(&st, &headers).await?;
     let uid = cx.s.user.id.clone();
     let items = st.db.read(move |c| wish_items(c, &uid)).await?;
     Ok(Json(json!({ "ctx": cx.json(), "items": items })))
 }
 
-async fn wishlists(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+pub async fn wishlists(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let cx = ctx(&st, &headers).await?;
     let rows = st
         .db
@@ -177,7 +166,7 @@ async fn wishlists(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Js
     Ok(Json(json!({ "ctx": cx.json(), "rows": rows })))
 }
 
-async fn wishlist(State(st): State<Shared>, headers: HeaderMap, Path(user_id): Path<String>) -> ApiResult<Json<Value>> {
+pub async fn wishlist(State(st): State<Shared>, headers: HeaderMap, Path(user_id): Path<String>) -> ApiResult<Json<Value>> {
     let cx = ctx(&st, &headers).await?;
     let out = st
         .db
@@ -192,7 +181,7 @@ async fn wishlist(State(st): State<Shared>, headers: HeaderMap, Path(user_id): P
     Ok(Json(json!({ "ctx": cx.json(), "person": person, "items": items })))
 }
 
-async fn organize(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+pub async fn organize(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     let cx = organizer(&st, &headers).await?;
     let data = st
         .db
@@ -244,7 +233,7 @@ async fn organize(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Jso
 
 // ── Actions ─────────────────────────────────────────────────────────────────
 
-type Form = HashMap<String, Value>;
+pub type Form = HashMap<String, Value>;
 
 fn field(f: &Form, k: &str) -> String {
     match f.get(k) {
@@ -327,7 +316,7 @@ fn write_draw(c: &mut Connection, expect: &[&str]) -> ApiResult<usize> {
     Ok(pairs.len())
 }
 
-async fn action(State(st): State<Shared>, headers: HeaderMap, Path(name): Path<String>, Json(f): Json<Form>) -> ApiResult<Json<Value>> {
+pub async fn action(State(st): State<Shared>, headers: HeaderMap, Path(name): Path<String>, Json(f): Json<Form>) -> ApiResult<Json<Value>> {
     match name.as_str() {
         // ── participant actions ──
         "join" => {
@@ -373,6 +362,7 @@ async fn action(State(st): State<Shared>, headers: HeaderMap, Path(name): Path<S
             if pin != confirm {
                 return bad("those two pins don't match");
             }
+            let _slot = st.hash_slots.acquire().await;
             let hash = tokio::task::spawn_blocking(move || santa::hash_passcode(&pin)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
             let uid = cx.s.user.id.clone();
             let h2 = hash.clone();
@@ -403,6 +393,7 @@ async fn action(State(st): State<Shared>, headers: HeaderMap, Path(name): Path<S
             st.lockout.register_failed(&uid, now);
             let pin = field(&f, "pin");
             let h2 = hash.clone();
+            let _slot = st.hash_slots.acquire().await;
             let ok = santa::is_valid_passcode(&pin)
                 && tokio::task::spawn_blocking(move || santa::verify_passcode(&pin, &h2)).await.map_err(|e| ApiError::Internal(e.to_string()))?;
             if !ok {

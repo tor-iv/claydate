@@ -100,7 +100,8 @@ pub async fn upload(State(st): State<Shared>, headers: HeaderMap, mut form: Mult
         Err(e) => return crate::ApiError::from(e).into_response(),
     }
 
-    // Decode/resize is CPU-bound: keep it off the async workers
+    // Decode/resize is CPU- and memory-heavy: one at a time, off the async workers
+    let _permit = st.photo_slot.acquire().await;
     let processed = tokio::task::spawn_blocking(move || {
         let fmt = image::guess_format(&file).ok().map(|f| format!("{f:?}").to_lowercase());
         (photos::process(&file), fmt)
@@ -114,6 +115,9 @@ pub async fn upload(State(st): State<Shared>, headers: HeaderMap, mut form: Mult
                 None => "Unsupported image format. Only jpeg, png, and webp are accepted.".into(),
             };
             return upload_err(StatusCode::UNSUPPORTED_MEDIA_TYPE, &msg);
+        }
+        Ok((Err(PhotoError::TooLarge), _)) => {
+            return upload_err(StatusCode::UNPROCESSABLE_ENTITY, "that photo has too many pixels — try a smaller one (under 50 megapixels)");
         }
         Ok((Err(PhotoError::Processing(e)), _)) => {
             eprintln!("[upload] image error: {e}");

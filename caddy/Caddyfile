@@ -4,15 +4,7 @@
 # never proxies app routes (so credentials can't transit plain HTTP).
 claydate.nyc {
 	encode gzip
-	# Uploads, photos and calendar feeds go straight to the Rust API; only
-	# page rendering touches Node. (/internal/* is never routed publicly.)
-	@api path /api/upload /api/feed/* /api/meetup-ics/* /uploads/*
-	handle @api {
-		reverse_proxy claydate-api:3001
-	}
-	handle {
-		reverse_proxy app:3000
-	}
+	reverse_proxy app:3000
 }
 
 # Clay Oracle — separate app, its own container on the shared docker network.

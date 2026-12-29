@@ -48,3 +48,17 @@ writeFileSync(new URL("draws.json", dir), JSON.stringify(draws) + "\n");
 const { buildFeed } = await import("../../src/lib/ics.ts");
 const note = "line one\nline two, with; stuff — ".repeat(4);
 writeFileSync(new URL("feed.ics", dir), buildFeed([{ id: "abc", title: "Wheel, night", location: "Slo Slo Studio", date: "2026-12-31", time: "23:30", note, created_at: 1764547200123 }]));
+
+// Avatar markup from the real React components (server/src/web/avatar.rs)
+import { build } from "esbuild";
+const bundle = new URL("../../node_modules/.claydate-avatar-fixtures.mjs", import.meta.url).pathname; // inside the repo so react resolves
+await build({
+  entryPoints: [new URL("../../scripts/avatar-fixtures.tsx", import.meta.url).pathname],
+  bundle: true, platform: "node", format: "esm", jsx: "automatic", outfile: bundle, logLevel: "warning",
+  external: ["react", "react-dom", "react/*", "react-dom/*"], define: { "process.env.NODE_ENV": "\"production\"" },
+  alias: { "@": new URL("../../src", import.meta.url).pathname },
+});
+const { avatarCases, sanitizeCases } = await import(bundle);
+writeFileSync(new URL("avatars.json", dir), JSON.stringify(avatarCases) + "\n");
+writeFileSync(new URL("avatar-sanitize.json", dir), JSON.stringify(sanitizeCases) + "\n");
+console.log(`avatars: ${avatarCases.length} cases, sanitize: ${sanitizeCases.length}`);

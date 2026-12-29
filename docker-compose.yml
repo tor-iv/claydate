@@ -1,12 +1,10 @@
 services:
-  # Rust + SQLite backend: owns the database, uploads and calendar feeds
-  claydate-api:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
+  # The whole app: one Rust binary (pages, API, uploads, calendar feeds) over SQLite
+  app:
+    build: .
     restart: unless-stopped
     expose:
-      - "3001"
+      - "3000"
     volumes:
       - claydata:/app/data
     environment:
@@ -14,20 +12,8 @@ services:
       FRIEND_PASSCODE: ${FRIEND_PASSCODE:-}
       GUEST_PASSCODE: ${GUEST_PASSCODE:-}
       SANTA_ORGANIZERS: ${SANTA_ORGANIZERS:-}
-
-  # Next.js UI: renders pages, calls the API over the compose network
-  app:
-    build: .
-    restart: unless-stopped
-    expose:
-      - "3000"
-    environment:
-      SESSION_SECRET: ${SESSION_SECRET}
-      CLAYDATE_API_URL: http://claydate-api:3001
       # TLS terminates at Caddy — session cookies are issued secure-only
       HTTPS: "true"
-    depends_on:
-      - claydate-api
 
   caddy:
     image: caddy:2-alpine
@@ -41,7 +27,6 @@ services:
       - caddy_config:/config
     depends_on:
       - app
-      - claydate-api
 
 volumes:
   claydata:

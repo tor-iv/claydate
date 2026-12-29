@@ -1,7 +1,7 @@
 //! Users, meetups, RSVPs, comments and gallery rows.
 
 use crate::util::{is_valid_date, is_valid_time, js_len, nanoid, now_ms};
-use crate::{bad, require_session, session, ApiError, ApiResult, Shared, UserRow};
+use crate::{bad, require_session, ApiError, ApiResult, Shared, UserRow};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -12,13 +12,6 @@ use serde_json::{json, Value};
 pub const DEFAULT_LOCATION: &str = "Slo Slo Studio";
 
 // ── Me / login ──────────────────────────────────────────────────────────────
-
-pub async fn me(State(st): State<Shared>, headers: HeaderMap) -> ApiResult<Json<Value>> {
-    Ok(Json(match session(&st, &headers).await? {
-        Some(s) => json!({ "user": s.user, "role": s.role }),
-        None => json!({ "user": null, "role": null }),
-    }))
-}
 
 #[derive(Deserialize)]
 pub struct LoginBody {
@@ -87,8 +80,8 @@ pub async fn login(State(st): State<Shared>, Json(b): Json<LoginBody>) -> ApiRes
 
 #[derive(Deserialize)]
 pub struct Range {
-    from: String,
-    to: Option<String>,
+    pub from: String,
+    pub to: Option<String>,
 }
 
 pub async fn list_range(State(st): State<Shared>, headers: HeaderMap, Query(q): Query<Range>) -> ApiResult<Json<Value>> {

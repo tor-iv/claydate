@@ -1,66 +1,32 @@
-# Deploying the Rust API on fieldhouse
+# Deploying on fieldhouse
 
-Production runs from `/opt/fieldhouse/docker-compose.yml`, not this repo's
-compose file. Before this branch merges to `main` (which auto-deploys only the
-`claydate` service), fieldhouse needs a second service and Caddy routes.
+Production runs the `claydate` service from `/opt/fieldhouse/docker-compose.yml`
+(build context `../claydate`, port 3000, volume `claydata:/app/data`,
+`env_file: ../claydate/.env`, `HTTPS: "true"`).
 
-## 1. Compose: add `claydate-api`, move the volume to it
+The Rust image is a drop-in for the old Next.js one, so **nothing on the box
+changes**:
 
-```yaml
-  claydate-api:
-    build:
-      context: ../claydate
-      dockerfile: server/Dockerfile
-    env_file: ../claydate/.env        # SESSION_SECRET, SANTA_ORGANIZERS, passcodes
-    expose: ["3001"]
-    volumes:
-      - claydatedata:/app/data        # same volume the Node app used: DB + uploads
-    restart: unless-stopped
+- same port (3000), same uid (1001), same volume path (`/app/data`);
+- same env vars (`SESSION_SECRET`, `SANTA_ORGANIZERS`, `DB_PATH`, `DATA_DIR`,
+  `HTTPS`, passcodes);
+- same database file and schema, same session cookie format: everyone stays
+  signed in;
+- Caddy keeps `reverse_proxy claydate:3000`.
 
-  claydate:
-    # ...existing build/env_file...
-    environment:
-      CLAYDATE_API_URL: http://claydate-api:3001
-    depends_on: [claydate-api]
-    # the data volume is no longer needed here
-```
+Merging to `main` deploys it: the workflow runs
+`docker compose build claydate && docker compose up -d --force-recreate claydate`.
+A cold build (no cached dependency layer) takes a few minutes on the box.
 
-Use whatever the existing claydate volume is actually called in fieldhouse
-(the playbook pattern is `<app>data`). The API runs as uid 1001, the same as the
-old Node image, so the existing files stay writable.
-
-## 2. Caddy: send uploads, photos and feeds straight to Rust
-
-Inside the existing `claydate.nyc` block (keep `import accesslog` and the rest):
-
-```
-	@claydate_api path /api/upload /api/feed/* /api/meetup-ics/* /uploads/*
-	handle @claydate_api {
-		reverse_proxy claydate-api:3001
-	}
-	handle {
-		reverse_proxy claydate:3000
-	}
-```
-
-The Caddyfile is a single-file bind mount: after editing, run
-`docker compose restart caddy`, not `caddy reload`.
-
-## 3. First deploy
+The image is `FROM scratch`: there is no shell, so `docker compose exec claydate sh`
+won't work. Inspect the data from a throwaway container instead:
 
 ```sh
-cd /opt/claydate && git pull
-cd /opt/fieldhouse
-docker compose build claydate-api claydate
-docker compose up -d --force-recreate claydate-api claydate
-docker compose restart caddy
+docker run --rm -it -v claydata:/v alpine sh   # then apk add sqlite
 ```
-
-`.github/workflows/deploy.yml` on this branch already builds and recreates
-both services. Until step 1 is done it fails at the build step, which leaves
-the old containers running instead of shipping a UI with no API.
 
 ## Rollback
 
-The database schema is unchanged, so going back to the old commit and
-re-mounting the volume on `claydate` works as before.
+The schema is unchanged. Revert the merge on `main` (or `git checkout` the old
+commit in `/opt/claydate`) and rebuild `claydate`. The old Next image reads the
+same volume and the same cookies.
