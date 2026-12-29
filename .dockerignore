@@ -1,8 +1,10 @@
 # Dependencies — reinstalled fresh in Docker
 node_modules
 
-# Build output — built inside Docker
-.next
+# Node is only needed to rebuild server/assets, which are committed
+node_modules
+src
+scripts
 
 # Git history — not needed in image
 .git
@@ -27,3 +29,6 @@ yarn-error.log*
 
 # macOS cruft
 .DS_Store
+
+# Rust build output
+server/target

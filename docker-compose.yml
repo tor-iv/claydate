@@ -1,4 +1,5 @@
 services:
+  # The whole app: one Rust binary (pages, API, uploads, calendar feeds) over SQLite
   app:
     build: .
     restart: unless-stopped
@@ -8,8 +9,9 @@ services:
       - claydata:/app/data
     environment:
       SESSION_SECRET: ${SESSION_SECRET}
-      DB_PATH: /app/data/claydate.db
-      DATA_DIR: /app/data/uploads
+      FRIEND_PASSCODE: ${FRIEND_PASSCODE:-}
+      GUEST_PASSCODE: ${GUEST_PASSCODE:-}
+      SANTA_ORGANIZERS: ${SANTA_ORGANIZERS:-}
       # TLS terminates at Caddy — session cookies are issued secure-only
       HTTPS: "true"
 

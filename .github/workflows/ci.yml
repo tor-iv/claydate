@@ -1,0 +1,75 @@
+# Tests, then builds the production image and smoke-tests it the way
+# fieldhouse runs it (fresh volume, uid 1001) under a small memory cap.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore:
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --config.minimum-release-age=0
+      - run: pnpm typecheck
+      - run: pnpm exec vitest run
+      - name: Committed browser assets are up to date
+        run: pnpm build:assets && git diff --exit-code server/assets
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo test --manifest-path server/Cargo.toml --release --locked
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: claydate:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test under a 64 MB cap
+        run: |
+          set -eu
+          docker volume create claydata-ci
+          docker run -d --name claydate --memory 64m --memory-swap 64m -p 3000:3000 \
+            -v claydata-ci:/app/data -e SESSION_SECRET=ci-secret-that-is-at-least-32-characters-long \
+            -e SANTA_ORGANIZERS=Tor claydate:ci
+          for i in $(seq 1 50); do curl -sf -o /dev/null localhost:3000/healthz && break; sleep 0.2; done
+          curl -sf localhost:3000/login | grep -q "hi, potter"
+          # sign in, render pages, upload a 12 MP photo
+          curl -sf -c jar -o /dev/null -H "Origin: http://localhost:3000" \
+            --data "name=Tor&passcode=sloslo&avatarShape=round-belly&avatarGlaze=terracotta&avatarPattern=plain&next=/calendar" \
+            localhost:3000/login
+          curl -sf -b jar -c jar -o /dev/null -w "new meetup -> %{redirect_url}\n" -H "Origin: http://localhost:3000" \
+            --data "title=CI+glaze+night&date=2030-01-05&time=18:00&location=&note=" localhost:3000/meetups/new | tee out.txt
+          MID=$(sed -n 's|.*/meetups/\([A-Za-z0-9_-]*\).*|\1|p' out.txt)
+          sudo apt-get install -y -qq imagemagick apache2-utils >/dev/null
+          convert -size 4000x3000 plasma:fractal -quality 85 photo.jpg
+          ls -la photo.jpg
+          for i in 1 2 3 4; do
+            curl -s -o /dev/null -w "upload %{http_code}\n" -b jar -H "Origin: http://localhost:3000" \
+              -F file=@photo.jpg -F meetupId=$MID localhost:3000/api/upload &
+          done; wait
+          curl -sf -b jar "localhost:3000/meetups/$MID/gallery" | grep -c '/uploads/'
+          ab -q -n 3000 -c 50 -C "$(awk '/claydate-session/{print $6"="$7}' jar)" localhost:3000/calendar/upcoming | grep -E "Requests per second|Non-2xx" || true
+          docker stats --no-stream --format "memory {{.MemUsage}}" claydate
+          CG=/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' claydate).scope
+          echo "peak memory: $(( $(cat $CG/memory.peak) / 1024 / 1024 )) MB (cap 64 MB)"
+          test "$(docker inspect -f '{{.State.OOMKilled}} {{.State.Running}}' claydate)" = "false true"
+      - if: always()
+        run: docker logs claydate 2>&1 | tail -50

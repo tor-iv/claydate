@@ -1,5 +1,12 @@
-<!-- BEGIN:nextjs-agent-rules -->
-# This is NOT the Next.js you know
+# ClayDate for agents
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
-<!-- END:nextjs-agent-rules -->
+The app is one Rust binary in `server/` (axum + maud + SQLite). There is no
+Next.js anymore: pages are rendered in `server/src/web/`.
+
+- Run: `pnpm dev` (cargo run). Test: `pnpm test` (vitest + cargo test).
+- Browser assets in `server/assets/` are prebuilt and committed. After editing
+  `src/client/*`, `src/components/avatar/*`, or Tailwind classes in
+  `server/src/web/*.rs`, run `pnpm build:assets` and commit the output (CI
+  checks they are up to date).
+- `src/lib/*.ts` is reference code for the parity fixtures (`pnpm fixtures`).
+- Merging to `main` deploys to production (fieldhouse `claydate` service).
