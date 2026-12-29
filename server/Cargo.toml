@@ -25,12 +25,11 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 url = "2"
 percent-encoding = "2"
 maud = "0.27"
-tower-http = { version = "0.6", features = ["compression-gzip"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "catch-panic"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true

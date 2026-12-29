@@ -29,4 +29,5 @@ docker run --rm -it -v claydata:/v alpine sh   # then apk add sqlite
 
 The schema is unchanged. Revert the merge on `main` (or `git checkout` the old
 commit in `/opt/claydate`) and rebuild `claydate`. The old Next image reads the
-same volume and the same cookies.
+same volume, and cookies issued by Rust unseal with iron-session (checked), so
+nobody is signed out either way.

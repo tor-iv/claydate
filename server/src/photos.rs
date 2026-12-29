@@ -14,7 +14,10 @@ pub const JPEG_QUALITY: u8 = 82;
 /// allocating. 50 MP covers phone cameras' high-res modes.
 const MAX_SIDE: u32 = 12_000;
 const MAX_PIXELS: u64 = 50_000_000;
-const MAX_PIXELS_FULL_DECODE: u64 = 25_000_000;
+/// Progressive JPEGs keep every DCT coefficient (2 bytes per sample) until
+/// the last scan, and PNG/WebP decode at full size, so those get a lower cap:
+/// 16 MP is ~100 MB at worst, still above any phone's default photo size.
+const MAX_PIXELS_FULL_DECODE: u64 = 16_000_000;
 const MAX_ALLOC: u64 = 160 * 1024 * 1024;
 
 pub enum PhotoError {
@@ -41,7 +44,9 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(DynamicImage, Option<Orientation>), Phot
     d.read_info().map_err(err)?;
     let info = d.info().ok_or_else(|| PhotoError::Processing("no jpeg header".into()))?;
     let (w, h) = (info.width as u32, info.height as u32);
-    check_size(w, h, MAX_PIXELS)?;
+    let sequential = info.coding_process == jpeg_decoder::CodingProcess::DctSequential;
+    check_size(w, h, if sequential { MAX_PIXELS } else { MAX_PIXELS_FULL_DECODE })?;
+    d.set_max_decoding_buffer_size(MAX_ALLOC as usize);
     let need = |len: u32| len.min(MAX_WIDTH) as f64 / len as f64;
     if need(w) >= need(h) {
         d.scale(w.min(MAX_WIDTH) as u16, u16::MAX).map_err(err)?;
@@ -74,7 +79,7 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(DynamicImage, Option<Orientation>), Phot
     Ok((img, orientation))
 }
 
-/// PNG and WebP decode at full size, so they get a lower pixel cap.
+/// PNG and WebP decode at full size: MAX_PIXELS_FULL_DECODE.
 fn decode_other(bytes: &[u8], format: ImageFormat) -> Result<(DynamicImage, Option<Orientation>), PhotoError> {
     let reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut decoder = reader.into_decoder().map_err(|e| PhotoError::Processing(e.to_string()))?;
@@ -107,6 +112,11 @@ pub fn process(bytes: &[u8]) -> Result<Vec<u8>, PhotoError> {
     if shown_w > MAX_WIDTH {
         let new_h = ((shown_h as u64 * MAX_WIDTH as u64) / shown_w as u64).max(1) as u32;
         let (rw, rh) = if sideways { (new_h, MAX_WIDTH) } else { (MAX_WIDTH, new_h) };
+        // Box-average down to 2x the target first: it allocates only its
+        // output, where the CatmullRom pass keeps a float copy of its input
+        if rw.saturating_mul(2) < img.width() && rh.saturating_mul(2) < img.height() {
+            img = img.thumbnail_exact(rw * 2, rh * 2);
+        }
         img = img.resize_exact(rw, rh, image::imageops::FilterType::CatmullRom);
     }
     if let Some(o) = orientation {
@@ -157,6 +167,7 @@ mod tests {
         };
         assert!(matches!(process(&png_of(13_000, 1)), Err(PhotoError::TooLarge)));
         assert!(matches!(process(&png_of(10_000, 5_100)), Err(PhotoError::TooLarge)));
+        assert!(matches!(process(&png_of(5_000, 3_300)), Err(PhotoError::TooLarge)));
     }
 
     #[test]

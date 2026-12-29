@@ -130,7 +130,13 @@ pub async fn gate(State(st): State<Shared>, mut req: Request, next: Next) -> Res
         Err(e) => return e.into_response(),
     };
     if session.is_none() && !is_public(&path) {
-        let full = if query.is_empty() { path.clone() } else { format!("{path}?{query}") };
+        // After signing in, `next` is opened with a GET: for a form post,
+        // send them back to the page the form was on instead.
+        let full = if req.method() == Method::GET || req.method() == Method::HEAD {
+            if query.is_empty() { path.clone() } else { format!("{path}?{query}") }
+        } else {
+            referer_path(&headers, &host).unwrap_or_default()
+        };
         return login_redirect(&full);
     }
     req.extensions_mut().insert(Ctx { session, path, query, host });
@@ -140,6 +146,22 @@ pub async fn gate(State(st): State<Shared>, mut req: Request, next: Next) -> Res
     // No framing: keeps the RSVP and Santa buttons safe from clickjacking
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     res
+}
+
+/// Path and query of a same-site Referer.
+fn referer_path(headers: &HeaderMap, host: &str) -> Option<String> {
+    let u = url::Url::parse(headers.get(header::REFERER)?.to_str().ok()?).ok()?;
+    let authority = match u.port() {
+        Some(p) => format!("{}:{p}", u.host_str()?),
+        None => u.host_str()?.to_string(),
+    };
+    if !authority.eq_ignore_ascii_case(host) || u.path().starts_with("/login") {
+        return None;
+    }
+    Some(match u.query() {
+        Some(q) => format!("{}?{q}", u.path()),
+        None => u.path().to_string(),
+    })
 }
 
 /// A POST must come from a page on this site. Browsers send `Origin` on

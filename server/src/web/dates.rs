@@ -75,7 +75,11 @@ pub fn current_month_param(now_ms: i64) -> String {
 
 pub fn is_valid_month_param(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() == 7 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' && matches!(&s[5..], "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12")
+    b.len() == 7
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && matches!(&s[5..], "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12")
+        && (1000..=9998).contains(&s[..4].parse::<i64>().unwrap_or(0))
 }
 
 /// Shift a date by whole days.
@@ -97,27 +101,36 @@ pub fn month_grid(year: i64, month: u32) -> Vec<Vec<Option<String>>> {
 }
 
 /// "June 2026"
+/// (year, month) of a "YYYY-MM" param; anything odd reads as January 1970.
+fn month_parts(param: &str) -> (i64, i64) {
+    let y = param.get(..4).and_then(|v| v.parse().ok()).unwrap_or(1970);
+    let m = param.get(5..7).and_then(|v| v.parse().ok()).filter(|m| (1..=12).contains(m)).unwrap_or(1);
+    (y, m)
+}
+
 pub fn format_month_name(param: &str) -> String {
-    let (y, m) = (param[..4].parse::<i64>().unwrap_or(1970), param[5..7].parse::<usize>().unwrap_or(1));
-    format!("{} {y}", MONTHS[m - 1])
+    let (y, m) = month_parts(param);
+    format!("{} {y}", MONTHS[m as usize - 1])
 }
 
 pub fn prev_month_param(param: &str) -> String {
-    let (mut y, mut m) = (param[..4].parse::<i64>().unwrap_or(1970), param[5..7].parse::<i64>().unwrap_or(1) - 1);
+    let (mut y, mut m) = month_parts(param);
+    m -= 1;
     if m < 1 {
         m = 12;
         y -= 1;
     }
-    format!("{y}-{m:02}")
+    format!("{y:04}-{m:02}")
 }
 
 pub fn next_month_param(param: &str) -> String {
-    let (mut y, mut m) = (param[..4].parse::<i64>().unwrap_or(1970), param[5..7].parse::<i64>().unwrap_or(1) + 1);
+    let (mut y, mut m) = month_parts(param);
+    m += 1;
     if m > 12 {
         m = 1;
         y += 1;
     }
-    format!("{y}-{m:02}")
+    format!("{y:04}-{m:02}")
 }
 
 fn short(s: &str) -> &str {
@@ -152,7 +165,7 @@ pub fn format_log_time(ms: i64) -> String {
         12 => (12, "PM"),
         _ => (h - 12, "PM"),
     };
-    format!("{} {d}, {h12}:{mi:02}\u{202f}{ap}", short(MONTHS[m as usize - 1]))
+    format!("{} {d}, {h12}:{mi:02} {ap}", short(MONTHS[m as usize - 1]))
 }
 
 /// "Sun, Dec 20" (formatDeadline): shape-checked only, day overflow rolls
@@ -185,10 +198,11 @@ pub fn current_week_param(now_ms: i64) -> String {
 }
 
 pub fn is_valid_week_param(s: &str) -> bool {
-    crate::util::is_valid_date(s) && {
-        let (y, m, d) = parse_iso(s).unwrap();
-        weekday(y, m, d) == 0
-    }
+    crate::util::is_valid_date(s)
+        && match parse_iso(s) {
+            Some((y, m, d)) => (1000..=9998).contains(&y) && weekday(y, m, d) == 0,
+            None => false,
+        }
 }
 
 pub fn week_days(param: &str) -> Vec<String> {

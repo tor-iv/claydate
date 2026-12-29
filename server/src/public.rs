@@ -117,7 +117,7 @@ pub async fn upload(State(st): State<Shared>, headers: HeaderMap, mut form: Mult
             return upload_err(StatusCode::UNSUPPORTED_MEDIA_TYPE, &msg);
         }
         Ok((Err(PhotoError::TooLarge), _)) => {
-            return upload_err(StatusCode::UNPROCESSABLE_ENTITY, "that photo has too many pixels — try a smaller one (under 50 megapixels)");
+            return upload_err(StatusCode::UNPROCESSABLE_ENTITY, "that photo is too big to process — try a smaller or lower-resolution one");
         }
         Ok((Err(PhotoError::Processing(e)), _)) => {
             eprintln!("[upload] image error: {e}");

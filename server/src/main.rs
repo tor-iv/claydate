@@ -235,6 +235,8 @@ pub fn router(state: Shared) -> Router {
         .route("/favicon.ico", get(assets::icon))
         .fallback(web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), web::gate))
+        // A bug in one handler answers 500 instead of taking the server down
+        .layer(tower_http::catch_panic::CatchPanicLayer::new())
         .layer(tower_http::compression::CompressionLayer::new().gzip(true).quality(tower_http::CompressionLevel::Fastest))
         .with_state(state)
 }
